@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reddit-like (Firebase + React)</title>
+    <style>
+      :root{
+        --bg:#f6f7fb;--card:#ffffff;--muted:#6b7280;--accent:#ff4500;--accent-2:#0079d3
+      }
+      *{box-sizing:border-box}
+      body{font-family:Inter,system-ui,Segoe UI,Arial;background:var(--bg);margin:0;color:#111}
+      header{background:linear-gradient(90deg,#0f172a,#001132);color:#fff;padding:18px 24px}
+      .wrap{max-width:1100px;margin:20px auto;padding:0 16px}
+      .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      h1{font-size:20px;margin:0}
+      .layout{display:grid;grid-template-columns:260px 1fr;gap:18px;margin-top:18px}
+      .sidebar{background:var(--card);padding:14px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,0.06)}
+      .card{background:var(--card);padding:14px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,0.06)}
+      .create form{display:flex;gap:8px}
+      input[type=text]{flex:1;padding:10px;border:1px solid #e6e9ef;border-radius:8px}
+      button{background:var(--accent);color:#fff;border:none;padding:10px 12px;border-radius:8px;cursor:pointer}
+      button.secondary{background:#e6edf5;color:#003b5c}
+      .posts{display:flex;flex-direction:column;gap:10px}
+      .post{display:flex;gap:12px;padding:12px;border-radius:8px;border:1px solid #eef2f6;align-items:flex-start}
+      .vote{width:48px;text-align:center;color:var(--muted)}
+      .content strong{display:block}
+      .meta{color:var(--muted);font-size:13px;margin-top:6px}
+      .hint{font-size:13px;color:var(--muted);margin-top:8px}
+      .footer-note{font-size:13px;color:var(--muted);margin-top:12px;text-align:center}
+      @media(max-width:800px){.layout{grid-template-columns:1fr}.sidebar{order:2}}
+    </style>
+  </head>
+  <body>
+    <div id="root" style="display: none"></div>
+
+    <!-- Static demo block (rendered when ?static present) -->
+    <div id="staticDemo" style="display:none">
+      <header>
+        <div class="wrap top">
+            <h1>Reddit-like (static demo + Firebase)</h1>
+            <div id="authArea"></div>
+        </div>
+      </header>
+
+      <main class="wrap">
+          <div style="display:flex;gap:18px;align-items:flex-start">
+              <div class="sidebar card">
+                  <h3>About</h3>
+                  <p class="hint">This file runs without any installations. Replace the Firebase config below to connect to your project. Otherwise it runs as a local demo using localStorage.</p>
+                  <hr style="margin:12px 0">
+                  <strong>Quick actions</strong>
+                  <ul style="margin-top:8px;list-style:none;padding-left:0">
+                      <li style="margin:6px 0"><a href="#" id="btnDemoFill">Fill demo posts</a></li>
+                      <li style="margin:6px 0"><a href="#" id="btnClear">Clear local posts</a></li>
+                  </ul>
+              </div>
+
+              <div style="flex:1">
+                  <div class="card create">
+                      <form id="postForm">
+                          <input id="title" type="text" placeholder="Post title — try opening without installing" />
+                          <button id="createBtn">Create</button>
+                      </form>
+                      <div id="status" class="hint"></div>
+                  </div>
+
+                  <div id="posts" class="posts" style="margin-top:12px"></div>
+              </div>
+          </div>
+
+          <div class="footer-note">Open this file directly in the browser to run the demo. Replace Firebase config to enable real backend.</div>
+      </main>
+    </div>
+
+    <script type="module">
+    const isStatic = new URLSearchParams(location.search).has('static') || location.hash === '#static' || location.protocol === 'file:'
+      if (isStatic) {
+        // show static demo and run its inline module
+        document.getElementById('staticDemo').style.display = ''
+
+        // Firebase CDN imports (only used if you fill config)
+        import('https://www.gstatic.com/firebasejs/12.9.0/firebase-app.js').then(({ initializeApp })=>{
+          return Promise.all([
+            initializeApp,
+            import('https://www.gstatic.com/firebasejs/12.9.0/firebase-auth.js'),
+            import('https://www.gstatic.com/firebasejs/12.9.0/firebase-firestore.js')
+          ])
+        }).then(([initializeApp, authMod, firestoreMod])=>{
+          const { getAuth, onAuthStateChanged, signOut, signInWithPopup, GoogleAuthProvider } = authMod
+          const { getFirestore, collection, addDoc, serverTimestamp, query, orderBy, onSnapshot } = firestoreMod
+
+          const firebaseConfig = {
+              apiKey: "AIzaSyBEjPmDtykrUubIR3sCH78YU-4Qmr9GAQ",
+              authDomain: "bluedi.firebaseapp.com",
+              projectId: "bluedi",
+              storageBucket: "bluedi.firebasestorage.app",
+              messagingSenderId: "997476975399",
+              appId: "1:997476975399:web:0b20bdc517d7a5c9005f02",
+              measurementId: "G-QV38ERL5EE"
+          }
+
+          const isPlaceholder = (cfg) => !cfg || String(cfg.apiKey||'').startsWith('YOUR_')
+
+          let useFirebase = !isPlaceholder(firebaseConfig)
+          let app, auth, db
+          let currentUser = null
+
+          const authArea = document.getElementById('authArea')
+          const postsEl = document.getElementById('posts')
+          const statusEl = document.getElementById('status')
+
+          // Local fallback storage
+          const LOCAL_KEY = 'demo_posts_v1'
+
+          function loadLocalPosts(){
+              try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]') }
+              catch(e){ return [] }
+          }
+          function saveLocalPosts(arr){ localStorage.setItem(LOCAL_KEY, JSON.stringify(arr)) }
+
+          function renderPosts(arr){
+              postsEl.innerHTML = ''
+              if(!arr.length){ postsEl.innerHTML = '<div class="card">No posts yet.</div>'; return }
+              arr.forEach(p => {
+                  const el = document.createElement('div'); el.className='post card'
+                  el.innerHTML = `<div class="vote"><div>▲</div><div style="font-weight:600">${p.score||0}</div><div>▼</div></div><div class="content"><strong>${escapeHtml(p.title)}</strong><div class="meta">${p.author?('by '+p.author):'local'} • ${timeAgo(p.createdAt)}</div></div>`
+                  postsEl.appendChild(el)
+              })
+          }
+
+          function timeAgo(d){
+              const date = new Date(d||Date.now()); const s = Math.floor((Date.now()-date)/1000)
+              if(s<60) return s+'s'
+              if(s<3600) return Math.floor(s/60)+'m'
+              if(s<86400) return Math.floor(s/3600)+'h'
+              return Math.floor(s/86400)+'d'
+          }
+
+          function escapeHtml(s){ return String(s).replace(/[&<>\\\"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"})[c]) }
+
+          // Initialize Firebase if config provided
+          if(useFirebase){
+              try{
+                  app = initializeApp(firebaseConfig)
+                  auth = getAuth(app)
+                  db = getFirestore(app)
+              }catch(e){ console.warn('Firebase init failed',e); useFirebase=false }
+          }
+
+          // Auth UI — require Google sign-in when using Firebase
+          function setAuthUI(user){
+              currentUser = user
+              const createBtn = document.getElementById('createBtn')
+              const titleInput = document.getElementById('title')
+              if(user){
+                  authArea.innerHTML = `<div style="color:#fff">Signed in as ${escapeHtml(user.displayName||user.email||user.uid)} <button class="secondary" id="signOut">Sign out</button></div>`
+                  document.getElementById('signOut').onclick = ()=>{ signOut(auth) }
+                  if(createBtn) createBtn.disabled = false
+                  if(titleInput) titleInput.disabled = false
+                  statusEl.textContent = ''
+              } else {
+                  authArea.innerHTML = `<div><button id="googleSign">Sign in with Google</button></div>`
+                  document.getElementById('googleSign').onclick = async ()=>{
+                      try{
+                          const provider = new GoogleAuthProvider()
+                          await signInWithPopup(auth, provider)
+                      }catch(err){ console.error(err); alert('Google sign-in failed: '+(err.message||err)) }
+                  }
+                  if(createBtn) createBtn.disabled = true
+                  if(titleInput) titleInput.disabled = true
+                  statusEl.textContent = 'Please sign in with Google to post.'
+              }
+          }
+
+          if(useFirebase){
+              setAuthUI(null)
+              onAuthStateChanged(auth, (u)=> setAuthUI(u))
+          } else {
+              authArea.innerHTML = `<div style="color:#fff">Running in <strong>local demo</strong> mode</div>`
+              statusEl.textContent = 'Local demo: posts are saved to browser localStorage.'
+          }
+
+          // Posts handling
+          let unsubscribe = null
+
+          async function subscribePosts(){
+              if(useFirebase && db){
+                  const q = query(collection(db,'posts'), orderBy('createdAt','desc'))
+                  unsubscribe = onSnapshot(q, snap => {
+                      const arr = snap.docs.map(d=>{
+                          const data = d.data()
+                          const createdAt = (data && data.createdAt && typeof data.createdAt.toMillis === 'function') ? data.createdAt.toMillis() : (data.createdAt || Date.now())
+                          return { id:d.id, ...data, createdAt }
+                      })
+                      renderPosts(arr)
+                  })
+              } else {
+                  renderPosts(loadLocalPosts().sort((a,b)=>b.createdAt-a.createdAt))
+              }
+          }
+
+          subscribePosts()
+
+          document.getElementById('postForm').addEventListener('submit', async (e)=>{
+              e.preventDefault()
+              const title = document.getElementById('title').value.trim()
+              if(!title) return
+              if(useFirebase && db){
+                  try{
+                      const authorName = auth.currentUser?.displayName || auth.currentUser?.email || auth.currentUser?.uid
+                      await addDoc(collection(db,'posts'), { title, author: authorName, createdAt: serverTimestamp(), score:0 })
+                      document.getElementById('title').value=''
+                  }catch(err){ console.error(err); alert('Failed to create post') }
+              } else {
+                  const arr = loadLocalPosts()
+                  const p = { id: Date.now().toString(), title, author: 'local', createdAt: Date.now(), score:0 }
+                  arr.push(p); saveLocalPosts(arr); document.getElementById('title').value=''; subscribePosts();
+              }
+          })
+
+          // Quick actions
+          document.getElementById('btnDemoFill').addEventListener('click',(e)=>{ e.preventDefault(); fillDemo(); })
+          document.getElementById('btnClear').addEventListener('click',(e)=>{ e.preventDefault(); localStorage.removeItem(LOCAL_KEY); subscribePosts(); })
+
+          function fillDemo(){
+              const sample = [
+                  {id:'s1',title:'Welcome to the demo — open without installs',author:'demo',createdAt:Date.now()-60000,score:5},
+                  {id:'s2',title:'Replace Firebase config to connect to Firestore',author:'demo',createdAt:Date.now()-3600000,score:3},
+                  {id:'s3',title:'This runs as local demo using localStorage',author:'demo',createdAt:Date.now()-86400000,score:1}
+              ]
+              saveLocalPosts(sample); subscribePosts();
+          }
+        }).catch(err=>{
+          console.error('Static demo module failed to load', err)
+        })
+
+        // Return early so we don't load React
+        return
+      }
+
+      // Not static: load React app
+      const isStaticFlag = isStatic
+      if (!isStaticFlag) {
+        import('./main.jsx')
+          .then(()=>{
+            const rootEl = document.getElementById('root')
+            if (rootEl) rootEl.style.display = ''
+          })
+          .catch(err=> console.error('Failed to load React app', err))
+      }
+    </script>
+  </body>
+</html>

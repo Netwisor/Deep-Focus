@@ -1,0 +1,25 @@
+{
+  "name": "reddit-clone",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "18"
+  },
+  "main": "functions_index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start:functions": "node functions_index.js"
+  },
+  "dependencies": {
+    "firebase": "^10.10.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "firebase-admin": "^11.0.0",
+    "firebase-functions": "^4.3.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  }
+}
